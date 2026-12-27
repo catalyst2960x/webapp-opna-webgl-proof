@@ -2289,16 +2289,31 @@ function hlfoAt(note, t) {
   const hz = HLFO_HZ[reg & 7];
   const phase0 = note.hlfoPhase ?? 0;
   const phase = phase0 + hz * t;
-  const j = Math.floor((phase - Math.floor(phase)) * 256);
+  const j = Math.floor((phase - Math.floor(phase)) * 128) * 2;
   const v = j < 128 ? 255 - 2 * j : 2 * (j - 128);
   const ams = Math.floor((note.hlfoAmsPms ?? 0) / 16) % 4;
   const amt = ams === 0 ? 31 : ams === 1 ? 6 : ams === 2 ? 4 : 3;
   const pmsIdx = (note.hlfoAmsPms ?? 0) % 8;
   const cents = [0, 3.4, 6.7, 10, 14, 20, 40, 80][pmsIdx];
-  const pm = note.freq * (Math.pow(2, cents / 1200) - 1)
-    / (2 * Math.PI * hz)
-    * (Math.cos(2 * Math.PI * (phase0 + hz * delay))
-      - Math.cos(2 * Math.PI * phase));
+  const amp = Math.pow(2, cents / 1200) - 1;
+  const code = [0, 0, 2, 3, 4, 4, 5, 6];
+  const waveAt = (u) => {
+    const pos = Math.floor((u - Math.floor(u)) * 32);
+    const q = pos % 8;
+    const c = code[q] / 6;
+    return pos < 8 ? c : pos < 16 ? code[7 - q] / 6
+      : pos < 24 ? -c : -code[7 - q] / 6;
+  };
+  const integral = (u) => {
+    const whole = Math.floor(u);
+    let sum = 0;
+    const steps = Math.floor((u - whole) * 32);
+    for (let i = 0; i < steps; i++) sum += waveAt(i / 32) / 32;
+    sum += waveAt(steps / 32) * ((u - whole) - steps / 32);
+    return sum;
+  };
+  const pm = note.freq * amp / hz
+    * (integral(phase) - integral(phase0 + hz * delay));
   return [pm, ((v & ~3) * 4) >> amt];
 }
 // Phase integral callback for one operator of a note segment, in
@@ -4102,6 +4117,28 @@ vec2 gOp1Start;
 float comp(vec4 v, int op) {
   return op == 0 ? v.x : op == 1 ? v.y : op == 2 ? v.z : v.w;
 }
+float pmWave(float u) {
+  int pos = int(floor(fract(u) * 32.0));
+  int q = pos - (pos / 8) * 8;
+  float c = q == 0 || q == 1 ? 0.0 : q == 2 ? 2.0 : q == 3 ? 3.0
+    : q == 4 || q == 5 ? 4.0 : q == 6 ? 5.0 : 6.0;
+  int r = 7 - q;
+  float rc = r == 0 || r == 1 ? 0.0 : r == 2 ? 2.0 : r == 3 ? 3.0
+    : r == 4 || r == 5 ? 4.0 : r == 6 ? 5.0 : 6.0;
+  float w = pos < 8 ? c : pos < 16 ? rc : pos < 24 ? -c : -rc;
+  return w / 6.0;
+}
+float pmIntegral(float u) {
+  float frac = fract(u);
+  int steps = int(floor(frac * 32.0));
+  float sum = 0.0;
+  for (int i = 0; i < 32; i++) {
+    if (i >= steps) break;
+    sum += pmWave(float(i) / 32.0) / 32.0;
+  }
+  sum += pmWave(float(steps) / 32.0) * (frac - float(steps) / 32.0);
+  return sum;
+}
 // Hardware LFO: PM phase offset in cycles, AM attenuation in EG units.
 // Global LFO phase at note start plus hz*t; masked until delay expires.
 vec2 lfo(float t, float freq, float reg, float amsPms, float delay,
@@ -4109,7 +4146,7 @@ vec2 lfo(float t, float freq, float reg, float amsPms, float delay,
   if (reg < 8.0 || t < delay) return vec2(0.0);
   float hz = texelFetch(uOpTable, ivec2(1024 + int(mod(reg, 8.0)), 1), 0).r;
   float phase = phase0 + hz * t;
-  int j = int(floor(fract(phase) * 256.0));
+  int j = int(floor(fract(phase) * 128.0)) * 2;
   int v = j < 128 ? 255 - 2 * j : 2 * (j - 128);
   int ams = int(mod(floor(amsPms / 16.0), 4.0));
   int amt = ams == 0 ? 31 : ams == 1 ? 6 : ams == 2 ? 4 : 3;
@@ -4117,9 +4154,9 @@ vec2 lfo(float t, float freq, float reg, float amsPms, float delay,
   float cents = pmsIdx == 0 ? 0.0 : pmsIdx == 1 ? 3.4
     : pmsIdx == 2 ? 6.7 : pmsIdx == 3 ? 10.0 : pmsIdx == 4 ? 14.0
     : pmsIdx == 5 ? 20.0 : pmsIdx == 6 ? 40.0 : 80.0;
-  float pm = freq * (pow(2.0, cents / 1200.0) - 1.0)
-    / (6.2831853 * hz)
-    * (cos(6.2831853 * (phase0 + hz * delay)) - cos(6.2831853 * phase));
+  float amp = pow(2.0, cents / 1200.0) - 1.0;
+  float pm = freq * amp / hz
+    * (pmIntegral(phase) - pmIntegral(phase0 + hz * delay));
   return vec2(pm, float(((v & ~3) * 4) >> amt));
 }
 // Discrete operator output (ISample/8192) at sample m rel. to key-on.
