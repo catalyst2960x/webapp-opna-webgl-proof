@@ -1334,7 +1334,8 @@ function createSequencer(song) {
         st.pos += 1;
         if (st.masterLoopPos >= 0) {
           st.pos = st.masterLoopPos;
-          seq.looped = true;
+          st.looped = true;
+          seq.looped = parts.every((p, i) => i === 10 || p.looped || p.ended);
           continue;
         }
         st.ended = true;
@@ -1402,7 +1403,7 @@ function createSequencer(song) {
         const lp = st.loops[st.loops.length - 1];
         if (!lp) { logUnsupported(partIndex, cmd, pos); return true; }
         if (lp.count < 0) lp.count = times;
-        if (times === 0) { st.pos = off + 1 + 2; seq.looped = true; return true; }
+        if (times === 0) { st.pos = off + 1 + 2; st.looped = true; seq.looped = parts.every((p, i) => i === 10 || p.looped || p.ended); return true; }
         lp.count--;
         if (lp.count > 0) st.pos = lp.start;
         else st.loops.pop();
@@ -2790,7 +2791,7 @@ function createFmpSequencer(song) {
             if (!st.lfoOn.e) {
               if (!--a.depthCnt) {
                 a.depthCnt = a.depth;
-                a.rate = -a.rate;
+                a.rate = (-a.rate) & 0xff;
               }
             } else if (st.active) {
               // E: keyoff + keyon at the new volume; a new segment
@@ -2990,7 +2991,8 @@ function createFmpSequencer(song) {
       case 0x74: {
         if (st.loopPos !== 0xffff && st.loopPos < bytes.length) {
           st.pos = st.loopPos;
-          seq.looped = true;
+          st.looped = true;
+          seq.looped = parts.every(p => p.type === PART_RHYTHM || p.type === PART_PCM || p.looped || p.ended);
           return true;
         }
         st.ended = true;
@@ -3009,6 +3011,11 @@ function createFmpSequencer(song) {
           if (v & 16) st.lfoOn.q = set;
           if (v & 32) st.lfoOn.p = set;
           if (set && st.lfoOn.e) st.lfoOn.a = false;
+          if (!set && (v & 0x38)) {
+            st.actualFreq = st.type === PART_FM
+              ? fmFreqPacked(st.prevNote)
+              : FMP_SSG_TUNE[st.prevNote % 12] + st.detune;
+          }
         } else if (v & 0x40) {
           if (v & 0x20) { readByte(st); readByte(st); readByte(st); readByte(st); }
         }
