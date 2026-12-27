@@ -2294,9 +2294,9 @@ function hlfoAt(note, t) {
   const ams = Math.floor((note.hlfoAmsPms ?? 0) / 16) % 4;
   const amt = ams === 0 ? 31 : ams === 1 ? 6 : ams === 2 ? 4 : 3;
   const pmsIdx = (note.hlfoAmsPms ?? 0) % 8;
-  const pms = (pmsIdx < 5 ? pmsIdx : pmsIdx === 5 ? 6
-    : pmsIdx === 6 ? 12 : 24) / 360;
-  const pm = note.freq * 0.6 * pms / (2 * Math.PI * hz)
+  const cents = [0, 3.4, 6.7, 10, 14, 20, 40, 80][pmsIdx];
+  const pm = note.freq * (Math.pow(2, cents / 1200) - 1)
+    / (2 * Math.PI * hz)
     * (Math.cos(2 * Math.PI * (phase0 + hz * delay))
       - Math.cos(2 * Math.PI * phase));
   return [pm, ((v & ~3) * 4) >> amt];
@@ -4114,9 +4114,11 @@ vec2 lfo(float t, float freq, float reg, float amsPms, float delay,
   int ams = int(mod(floor(amsPms / 16.0), 4.0));
   int amt = ams == 0 ? 31 : ams == 1 ? 6 : ams == 2 ? 4 : 3;
   int pmsIdx = int(mod(amsPms, 8.0));
-  float pms = float(pmsIdx < 5 ? pmsIdx : pmsIdx == 5 ? 6
-    : pmsIdx == 6 ? 12 : 24) / 360.0;
-  float pm = freq * 0.6 * pms / (6.2831853 * hz)
+  float cents = pmsIdx == 0 ? 0.0 : pmsIdx == 1 ? 3.4
+    : pmsIdx == 2 ? 6.7 : pmsIdx == 3 ? 10.0 : pmsIdx == 4 ? 14.0
+    : pmsIdx == 5 ? 20.0 : pmsIdx == 6 ? 40.0 : 80.0;
+  float pm = freq * (pow(2.0, cents / 1200.0) - 1.0)
+    / (6.2831853 * hz)
     * (cos(6.2831853 * (phase0 + hz * delay)) - cos(6.2831853 * phase));
   return vec2(pm, float(((v & ~3) * 4) >> amt));
 }
