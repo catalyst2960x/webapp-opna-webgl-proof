@@ -3658,10 +3658,8 @@ function createSynthHost(song, options = {}) {
           const tb = ctx.traj[Math.min(ti + 1, trajLast)];
           const phaseOffset = ta.phaseOffset
             + (tb.phaseOffset - ta.phaseOffset) * tf;
-          const volDeltaOp = ((n.volMask & 1)
-              ? ta.volDelta1 + (tb.volDelta1 - ta.volDelta1) * tf : 0)
-            + ((n.volMask2 & 1)
-              ? ta.volDelta2 + (tb.volDelta2 - ta.volDelta2) * tf : 0);
+          const volDeltaOp = ((n.volMask & 1) ? ta.volDelta1 : 0)
+            + ((n.volMask2 & 1) ? ta.volDelta2 : 0);
           const [pm, amEg] = (n.hlfoReg22 & 8)
             ? hlfoAt(n, s / INTERNAL_RATE - n.start) : [0, 0];
           const tl = Math.max(0, Math.min(127,
