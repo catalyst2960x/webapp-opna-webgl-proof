@@ -2379,7 +2379,7 @@ const FMP_VOL_TABLE = [64, 59, 56, 52, 48, 42, 40, 37,
   34, 32, 29, 26, 24, 21, 18, 16];
 
 function createFmpSequencer(song) {
-  const bytes = song.bytes;
+  const bytes = Uint8Array.from(song.bytes);
   const seq = {
     song, time: 0, tick: 0, timerB: 0xca, tickHz: timerBToTickHz(0xca),
     fadeSpeed: 0, fadeVolume: 0, fadeTraj: [{ t: 0, v: 0 }],
@@ -4230,7 +4230,8 @@ vec2 op1At(int sampleIndex, int inst, int fb, int egX) {
   vec4 st = texelFetch(uOp1State, ivec2(block, gNote), 0);
   int from = max(block * 64, max(0, int(gStartRel)));
   ivec2 state = op1Run(inst, fb, ivec2(int(st.x), int(st.y)),
-    from, sampleIndex + 1);
+    from, sampleIndex);
+  if (float(sampleIndex) == gOp1Reset) state = ivec2(0);
   return vec2(float(state.x), float(state.y)) / 8192.0;
 }
 float fmChannel(int inst, float freq, int m, float volAddTl,
@@ -4436,8 +4437,7 @@ trajTex = makeDataTexture(TRAJ_N, MAX_NOTES * 4);
 
 // Operator tables, host-precomputed: row 0 = fmgen log-sine +
 // log-to-linear output table (8192 entries, ISample/8192); row 1 =
-// sine index by phase step (0..1023), then hardware LFO Hz (fmgen
-// values, twice the datasheet rate).
+// sine index by phase step (0..1023), then hardware LFO Hz.
 {
   const data = new Float32Array(8192 * 2 * 4);
   for (let idx = 0; idx < 8192; idx++) data[idx * 4] = OP_TABLE[idx];
