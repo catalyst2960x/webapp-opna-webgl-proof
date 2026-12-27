@@ -4231,7 +4231,6 @@ vec2 op1At(int sampleIndex, int inst, int fb, int egX) {
   int from = max(block * 64, max(0, int(gStartRel)));
   ivec2 state = op1Run(inst, fb, ivec2(int(st.x), int(st.y)),
     from, sampleIndex);
-  if (float(sampleIndex) == gOp1Reset) state = ivec2(0);
   return vec2(float(state.x), float(state.y)) / 8192.0;
 }
 float fmChannel(int inst, float freq, int m, float volAddTl,
