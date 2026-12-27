@@ -2474,7 +2474,7 @@ function createFmpSequencer(song) {
     lfo.speedCnt = 1;
     lfo.depthCnt = lfo.depth >> 1;
     let rate2 = lfo.rate;
-    if (lfo.waveform !== 0 && lfo.waveform !== 5) {
+    if (lfo.waveform !== 0) {
       rate2 *= lfo.depth;
       if (lfo.waveform === 4) { rate2 >>= 1; lfo.depthCnt = 1; }
     }
@@ -2491,18 +2491,22 @@ function createFmpSequencer(song) {
     const wf = lfo.waveform > 6 ? 0 : lfo.waveform;
     if (!lfo.delay) return;
     if (wf === 3 && !lfo.depthCnt) return;
-    if (--lfo.delayCnt) return;
+    lfo.delayCnt = (lfo.delayCnt - 1) & 0xff;
+    if (lfo.delayCnt) return;
     lfo.delayCnt = 1;
-    if (--lfo.speedCnt) return;
+    lfo.speedCnt = (lfo.speedCnt - 1) & 0xff;
+    if (lfo.speedCnt) return;
     lfo.speedCnt = lfo.speed;
     if (wf === 0 || wf === 5) {
       st.actualFreq += lfo.rate2;
-      if (--lfo.depthCnt) return;
+      lfo.depthCnt = (lfo.depthCnt - 1) & 0xff;
+      if (lfo.depthCnt) return;
       lfo.depthCnt = lfo.depth;
       lfo.rate2 = -lfo.rate2;
     } else if (wf === 1) {
       st.actualFreq += lfo.rate;
-      if (--lfo.depthCnt) return;
+      lfo.depthCnt = (lfo.depthCnt - 1) & 0xff;
+      if (lfo.depthCnt) return;
       lfo.depthCnt = lfo.depth;
       st.actualFreq -= lfo.rate2;
     } else if (wf === 2) {
@@ -2511,10 +2515,11 @@ function createFmpSequencer(song) {
       lfo.rate2 = -lfo.rate2;
     } else if (wf === 3) {
       st.actualFreq += lfo.rate;
-      lfo.depthCnt--;
+      lfo.depthCnt = (lfo.depthCnt - 1) & 0xff;
     } else if (wf === 4) {
       st.actualFreq += lfo.rate2;
-      if (--lfo.depthCnt) return;
+      lfo.depthCnt = (lfo.depthCnt - 1) & 0xff;
+      if (lfo.depthCnt) return;
       lfo.depthCnt = 2;
       lfo.rate2 = -lfo.rate2;
     } else if (wf === 6) {
@@ -2762,6 +2767,7 @@ function createFmpSequencer(song) {
       st.lfoSync = false;
     }
     if (st.type === PART_SSG) ssgEnvStep(st);
+    appendTraj(st);
     if (st.lfoOn.p) lfoCalc(st, 0);
     if (st.lfoOn.q) lfoCalc(st, 1);
     if (st.lfoOn.r) lfoCalc(st, 2);
@@ -2769,12 +2775,15 @@ function createFmpSequencer(song) {
       if (st.hlfoDelayCnt > 0) st.hlfoDelayCnt--;
       if (st.lfoOn.w && st.wlfo.delay) {
         const w = st.wlfo;
-        if (!--w.delayCnt) {
+        w.delayCnt = (w.delayCnt - 1) & 0xff;
+        if (!w.delayCnt) {
           w.delayCnt = 1;
-          if (!--w.speedCnt) {
+          w.speedCnt = (w.speedCnt - 1) & 0xff;
+          if (!w.speedCnt) {
             w.speedCnt = w.speed;
             w.rateCurr = s8(w.rateCurr + w.rate);
-            if (!--w.depthCnt) {
+            w.depthCnt = (w.depthCnt - 1) & 0xff;
+            if (!w.depthCnt) {
               w.depthCnt = w.depth;
               w.rate = -w.rate;
             }
@@ -2783,13 +2792,16 @@ function createFmpSequencer(song) {
       }
       if ((st.lfoOn.a || st.lfoOn.e) && st.alfo.delay) {
         const a = st.alfo;
-        if (!--a.delayCnt) {
+        a.delayCnt = (a.delayCnt - 1) & 0xff;
+        if (!a.delayCnt) {
           a.delayCnt = 1;
-          if (!--a.speedCnt) {
+          a.speedCnt = (a.speedCnt - 1) & 0xff;
+          if (!a.speedCnt) {
             a.speedCnt = a.speed;
             st.actualVol = clamp(st.actualVol + s8(a.rate), 0, 127);
             if (!st.lfoOn.e) {
-              if (!--a.depthCnt) {
+              a.depthCnt = (a.depthCnt - 1) & 0xff;
+              if (!a.depthCnt) {
                 a.depthCnt = a.depth;
                 a.rate = (-a.rate) & 0xff;
               }
@@ -2807,7 +2819,6 @@ function createFmpSequencer(song) {
         }
       }
     }
-    appendTraj(st);
   }
   function readByte(st) {
     if (st.pos >= bytes.length) { st.pos = 0xffff; return 0x74; }
@@ -2959,7 +2970,10 @@ function createFmpSequencer(song) {
           // Tone writes the operator registers of unmasked slots,
           // overwriting earlier poke writes there.
           for (let op = 0; op < 4; op++)
-            if (!((st.slotMask >> op) & 1)) st.pokeOps[op] = null;
+            if (!((st.slotMask >> op) & 1)) {
+              const ec = st.pokeOps[op]?.ssgEc;
+              st.pokeOps[op] = ec === undefined ? null : { ssgEc: ec };
+            }
           st.pokeFb = -1; st.pokeAl = -1;
           const inst = instrumentFor(v);
           st.toneTl = inst.ops.map(o => o.tl);
@@ -3100,6 +3114,9 @@ function createFmpSequencer(song) {
           if (st.slotMask === 0xff) keyoff(st);
         } else {
           st.panAmsPms = (st.panAmsPms & 0x3f) | (v1 & 0xc0);
+          if (part === 2 || part >= 11)
+            for (const i of [2, 11, 12, 13])
+              parts[i].panAmsPms = (parts[i].panAmsPms & 0x3f) | (v1 & 0xc0);
         }
         return true;
       }
