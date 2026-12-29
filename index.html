@@ -2057,7 +2057,7 @@ function noteTrajectory(note, times, opts = {}) {
   // SSG envelope state (origin note's parameters)
   const eo = envOrigin;
   let envF = 0, penv = 0, pat = eo.ssgEnvAr, pr1 = eo.ssgEnvSr, pr2 = eo.ssgEnvRr;
-  if (eo.ssgEnvMode === 1 && pat === 0) { envF = 1; penv = eo.ssgEnvDr; }
+  if (eo.ssgEnvMode === 1 && pat === 0) { envF = 1; penv = eo.ssgEnvDr > 127 ? eo.ssgEnvDr - 256 : eo.ssgEnvDr; }
   let eenvVol = eo.ssgEnvAl, eenvCount = 1;
   let arc = eo.ssgEnvAr - 16, drc = eo.ssgEnvDr - 16 >= 0 ? eo.ssgEnvDr - 16 : (eo.ssgEnvDr - 16) * 2;
   let src = eo.ssgEnvSr - 16 >= 0 ? eo.ssgEnvSr - 16 : (eo.ssgEnvSr - 16) * 2;
@@ -2146,7 +2146,7 @@ function noteTrajectory(note, times, opts = {}) {
   function envStep() {
     if (note.type !== 1 || tick < envTick0) return;
     if (eo.ssgEnvMode === 1) {
-      if (envF === 0) { if (--pat === 0) { envF = 1; penv = eo.ssgEnvDr; } }
+      if (envF === 0) { if (--pat === 0) { envF = 1; penv = eo.ssgEnvDr > 127 ? eo.ssgEnvDr - 256 : eo.ssgEnvDr; } }
       else if (envF === 1) {
         if (pr1 !== 0 && --pr1 === 0) { pr1 = eo.ssgEnvSr; penv = Math.max(-15, penv - 1); }
       } else {
