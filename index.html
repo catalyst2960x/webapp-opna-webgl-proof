@@ -3962,16 +3962,17 @@ function createSynthHost(song, options = {}) {
 // internal Nyquist alias into the output band instead of being
 // removed. Streaming: push internal-rate stereo samples,
 // pull output-rate stereo samples as they become available.
-// Coefficients are precomputed per fractional phase (polyphase table),
-// so pull() is multiply-add only.
+// Coefficients are precomputed per fractional phase (polyphase table)
+// and linearly interpolated between adjacent phases in pull(), so the
+// output sample position is not quantized to the phase table step.
 function createResampler(inRate, outRate) {
   const ratio = inRate / outRate;
   const cutoff = 1;
   const HALF = 32;
   const TAPS = HALF * 2 + 1;
   const PHASES = 2048;
-  const coef = new Float32Array(PHASES * TAPS);
-  for (let ph = 0; ph < PHASES; ph++) {
+  const coef = new Float32Array((PHASES + 1) * TAPS);
+  for (let ph = 0; ph <= PHASES; ph++) {
     const frac = ph / PHASES;
     let norm = 0;
     for (let tap = 0; tap < TAPS; tap++) {
@@ -4002,13 +4003,17 @@ function createResampler(inRate, outRate) {
       const L = new Float32Array(n), R = new Float32Array(n);
       for (let i = 0; i < n; i++) {
         const center = Math.floor(pos);
-        const ph = Math.floor((pos - center) * PHASES);
+        const phExact = (pos - center) * PHASES;
+        const ph = Math.floor(phExact);
+        const phFrac = phExact - ph;
         const co = ph * TAPS;
+        const coNext = (ph + 1) * TAPS;
         let sumL = 0, sumR = 0;
         for (let tap = 0; tap < TAPS; tap++) {
           const idx = center - HALF + tap - base;
           if (idx >= 0 && idx < bufL.length) {
-            const c = coef[co + tap];
+            const c = coef[co + tap]
+              + (coef[coNext + tap] - coef[co + tap]) * phFrac;
             sumL += bufL[idx] * c;
             sumR += bufR[idx] * c;
           }
