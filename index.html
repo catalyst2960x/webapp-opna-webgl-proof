@@ -6,7 +6,7 @@
 <style>
   body { font-family: sans-serif; margin: 16px; background: #181818; color: #ddd; }
   button, input { font-size: 14px; margin-right: 8px; }
-  #log { white-space: pre-wrap; background: #111; padding: 8px; height: 220px; overflow: auto; font-size: 12px; }
+  #log { display: none; white-space: pre-wrap; background: #111; padding: 8px; height: 220px; overflow: auto; font-size: 12px; }
   #metrics { font-variant-numeric: tabular-nums; margin: 8px 0; }
   #opState { font-family: monospace; font-size: 11px; border-collapse: collapse; margin: 8px 0; }
   #opState th, #opState td { border: 1px solid #444; padding: 2px 5px; text-align: right; white-space: nowrap; }
@@ -31,6 +31,7 @@
   <input type="range" id="seek" min="0" max="180" step="0.1" value="0" style="width:60%">
   <span id="seekLabel">0.0s / ?</span>
   <label><input type="checkbox" id="detailLog"> detailed note log</label>
+  <label><input type="checkbox" id="showLog"> log</label>
   <button id="downloadLog">Download log</button>
 </div>
 <div id="metrics">stopped</div>
@@ -4039,12 +4040,29 @@ const TRAJ_N = 256;
 const logEl = document.getElementById("log");
 const metricsEl = document.getElementById("metrics");
 const logLines = [];
-function log(msg) {
-  logLines.push(msg);
-  if (logLines.length > 5000) logLines.splice(0, logLines.length - 5000);
+let logVisible = false;
+function renderLog() {
+  if (!logVisible) return;
   logEl.textContent = logLines.join("\n") + "\n";
   logEl.scrollTop = logEl.scrollHeight;
 }
+function showLog() {
+  logVisible = true;
+  logEl.style.display = "block";
+  const cb = document.getElementById("showLog");
+  if (cb) cb.checked = true;
+  renderLog();
+}
+function log(msg) {
+  logLines.push(msg);
+  if (logLines.length > 5000) logLines.splice(0, logLines.length - 5000);
+  renderLog();
+}
+document.getElementById("showLog").onchange = (e) => {
+  logVisible = e.target.checked;
+  logEl.style.display = logVisible ? "block" : "none";
+  renderLog();
+};
 const PART_NAMES = ["A","B","C","D","E","F","G","H","I","J","K","C-ext1","C-ext2","C-ext3"];
 const partEnabled = new Array(14).fill(true);
 {
@@ -4070,7 +4088,7 @@ const partEnabled = new Array(14).fill(true);
   all.textContent = "All on";
   all.onclick = () => {
     partEnabled.fill(true);
-    box.querySelectorAll("input").forEach(cb => cb.checked = true);
+    box.querySelectorAll("input").forEach(cb => { if (!cb.disabled) cb.checked = true; });
     log("all channels on");
   };
   box.append(all);
@@ -4081,7 +4099,13 @@ const canvas = document.getElementById("gl");
 const gl = canvas.getContext("webgl2");
 if (!gl) log("WebGL2 not available");
 const floatExt = gl && gl.getExtension("EXT_color_buffer_float");
-if (gl && !floatExt) log("EXT_color_buffer_float not available; float render target may fail");
+const halfExt = gl && gl.getExtension("EXT_color_buffer_half_float");
+// Render-target form, decided by framebuffer completeness in
+// initGL: "float" (RGBA32F) normally, "half" (RGBA16F) as the
+// fallback where float render targets are unsupported. The half
+// form cannot carry the OP1 integer state exactly, so OP1 GPU is
+// disabled there and CPU-generated OP1 rows are used.
+let rtFormat = "float";
 
 const VERT = `#version 300 es
 void main() {
@@ -4425,19 +4449,43 @@ if (!gl.getProgramParameter(program, gl.LINK_STATUS))
 for (const name of ["uEvents", "uInstruments", "uNoise", "uTraj", "uOpTable", "uEg", "uOp1", "uTone", "uOp1State", "uChunkDur", "uNoteCount", "uSampleRate", "uFade", "uOp1Gpu", "uStatePass"])
   uni[name] = gl.getUniformLocation(program, name);
 
-const rtTex = gl.createTexture();
-gl.bindTexture(gl.TEXTURE_2D, rtTex);
-gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, CHUNK, 1, 0, gl.RGBA, gl.FLOAT, null);
-fbo = gl.createFramebuffer();
-gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
-gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, rtTex, 0);
-if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE)
-  log("framebuffer incomplete (float render target unsupported?)");
+const makeRenderTarget = (internalFormat, type) => {
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, CHUNK, 1, 0,
+    gl.RGBA, type, null);
+  const fb = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0,
+    gl.TEXTURE_2D, tex, 0);
+  const complete = gl.checkFramebufferStatus(gl.FRAMEBUFFER)
+    === gl.FRAMEBUFFER_COMPLETE;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  return { tex, fb, complete };
+};
+let rt = floatExt ? makeRenderTarget(gl.RGBA32F, gl.FLOAT) : null;
+if (!rt || !rt.complete) {
+  if (rt) { gl.deleteTexture(rt.tex); gl.deleteFramebuffer(rt.fb); }
+  rt = halfExt ? makeRenderTarget(gl.RGBA16F, gl.HALF_FLOAT) : null;
+  if (rt && rt.complete) {
+    rtFormat = "half";
+    const gpuCb = document.getElementById("op1Gpu");
+    gpuCb.checked = false;
+    gpuCb.disabled = true;
+    log("RGBA32F render target unsupported; RGBA16F fallback, OP1 GPU disabled (CPU OP1 rows)");
+    showLog();
+  } else {
+    log("no float or half-float render target supported");
+    showLog();
+  }
+}
+fbo = rt ? rt.fb : gl.createFramebuffer();
 pbo = gl.createBuffer();
 gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo);
-gl.bufferData(gl.PIXEL_PACK_BUFFER, CHUNK * 4 * 4, gl.STREAM_READ);
+gl.bufferData(gl.PIXEL_PACK_BUFFER,
+  CHUNK * 4 * (rtFormat === "half" ? 2 : 4), gl.STREAM_READ);
 gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
 
 function makeDataTexture(w, h) {
@@ -5037,7 +5085,8 @@ function generateChunk() {
   gl.bindTexture(gl.TEXTURE_2D, trajTex);
   gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, TRAJ_N, Math.max(notes.length, 1) * 4, gl.RGBA, gl.FLOAT, trajData);
 
-  const op1Gpu = document.getElementById("op1Gpu").checked;
+  const op1Gpu = rtFormat !== "half"
+    && document.getElementById("op1Gpu").checked;
   gl.useProgram(program);
   gl.uniform1i(uni.uOp1Gpu, op1Gpu ? 1 : 0);
   gl.uniform1f(uni.uChunkDur, chunkEnd - chunkStart);
@@ -5078,7 +5127,8 @@ function generateChunk() {
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 
   gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo);
-  gl.readPixels(0, 0, CHUNK, 1, gl.RGBA, gl.FLOAT, 0);
+  gl.readPixels(0, 0, CHUNK, 1, gl.RGBA,
+    rtFormat === "half" ? gl.HALF_FLOAT : gl.FLOAT, 0);
   gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
   const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
   gl.flush();
@@ -5092,10 +5142,23 @@ function generateChunk() {
 }
 
 const readbackBuf = new Float32Array(CHUNK * 4);
+const readbackHalf = new Uint16Array(CHUNK * 4);
+function halfToFloat(h) {
+  const sign = (h >> 15) & 1, exp = (h >> 10) & 31, frac = h & 1023;
+  if (exp === 0) return (sign ? -1 : 1) * frac / 1024 * Math.pow(2, -14);
+  if (exp === 31) return frac ? NaN : (sign ? -Infinity : Infinity);
+  return (sign ? -1 : 1) * (1 + frac / 1024) * Math.pow(2, exp - 15);
+}
 function finishChunk() {
   const t0 = performance.now();
   gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo);
-  gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, readbackBuf);
+  if (rtFormat === "half") {
+    gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, readbackHalf);
+    for (let i = 0; i < readbackHalf.length; i++)
+      readbackBuf[i] = halfToFloat(readbackHalf[i]);
+  } else {
+    gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, readbackBuf);
+  }
   gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
   gl.deleteSync(inFlight.fence);
   const inL = new Float32Array(CHUNK), inR = new Float32Array(CHUNK);
