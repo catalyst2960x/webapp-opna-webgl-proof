@@ -790,7 +790,8 @@ function dtOffset(instOp, bn, dp) {
 // (1 + dtOffsetFor(...)) applied to note.freq * mul * slotRatio.
 // The phase increment is an integer count of 1/2^20 cycle per
 // sample: floor((F + det) * mul2 / 2), where F is the slot
-// frequency value ((fnum + slotDetune) << block) >> 1, det is the
+// frequency value ((fnum + detune + slotDetune) << block) >> 1,
+// det is the
 // DT table value in the same units, and mul2 is mul*2 with MUL=0
 // giving 1. The truncation is therefore visible at MUL=0 when
 // F + det is odd. dtOffset() above is the untruncated form.
@@ -802,7 +803,7 @@ function dtOffsetFor(instOp, note, slotDetune = 0) {
   const mul2 = instOp.mul === 0 ? 1 : instOp.mul * 2;
   const b = Math.max(0, Math.min(31, note.bn ?? 16));
   const det = DT_TABLE[Math.max(0, Math.min(7, instOp.dt)) * 32 + b] / 2;
-  const slotF = Math.floor((fnum + slotDetune) * Math.pow(2, block - 1));
+  const slotF = Math.floor((fnum + detune + slotDetune) * Math.pow(2, block - 1));
   const inc = Math.floor((slotF + det) * mul2 / 2);
   const base = mul * (fnum + detune + slotDetune) * Math.pow(2, block - 1);
   return base > 0 ? inc / base - 1 : dtOffset(instOp, note.bn, note.dp);
@@ -3467,6 +3468,10 @@ function unifyFmVoices(notes, chunkEnd, partEnabled = null) {
         voice.hlfoReg22 = n.hlfoReg22;
         voice.hlfoAmsPms = n.hlfoAmsPms;
         if (n.carrierMask) voice.carrierMask = n.carrierMask;
+        // AL/FB are channel registers: the last segment processed
+        // at this start (C before C-ext) holds the chip state.
+        if (n.channelAl >= 0) voice.channelAl = n.channelAl;
+        if (n.channelFb >= 0) voice.channelFb = n.channelFb;
       }
     }
     if (voice) {
