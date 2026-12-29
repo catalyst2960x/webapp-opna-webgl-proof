@@ -232,22 +232,22 @@ function attackEndSample(ar, ks, bn) {
   if (ar * 2 + ksr >= 62) return -1;
   if (ar === 0) return 1e9;
   const rate = Math.min(63, ar * 2 + ksr);
-  let eg = 955;
+  let eg = 1023;
   for (let K = 1; ; K++) {
     const c = egAttackC(rate, K - 1);
     if (c >= 0) eg -= 1 + (eg >> c);
-    if (eg <= 0) return (K - 1) * egPeriod(rate);
+    if (eg <= 0) return K * egPeriod(rate) - 1;
   }
 }
 
 // ---------------------------------------------------------------------------
-// fmgen EG level, host side. eg_level is attenuation 0..1024 (955 = off,
+// EG level, host side. eg_level is attenuation 0..1024 (1023 = off,
 // sustain SL maps to sl*32, 992 for SL=15). Internal rate AR/DR/SR
 // register*2+keyScaleRate, RR register*4+2+keyScaleRate. Decay/sustain/
 // release add decaytable1[rate][curve&7] per EGCalc (egInc closed form);
 // attack subtracts 1+(eg>>attacktable[rate][curve&7]), -1 skips. The
-// Fresh-operator state is assumed (eg_count/curve start at 0,
-// eg starts at 955).
+// fresh-operator state is assumed (eg starts at 1023, curve at 0, and
+// the first EGCalc falls one EG period after key-on).
 function egInc(rate, k) {
   if (rate < 2) return 0;
   if (rate < 6) return 1;
@@ -318,8 +318,8 @@ function egSegmentPlan(op, bn, attackEnd, gateM) {
   const segs = [];
   let curve = 0, start = 0, firstOff = 0;
   if (attackEnd >= 0) {
-    segs.push({ phase: 0, start: 0, eg: 955, curve: 0, firstOff: 0,
-      rate: rAr, next: 0, end: attackEnd });
+    segs.push({ phase: 0, start: 0, eg: 1023, curve: 0,
+      firstOff: egPeriod(rAr) - 1, rate: rAr, next: 0, end: attackEnd });
     curve = Math.floor(attackEnd / egPeriod(rAr)) + 1;
     start = attackEnd;
     firstOff = op.sl ? egPeriod(rDr) : egPeriod(rSr);
@@ -350,11 +350,11 @@ function egSegmentPlan(op, bn, attackEnd, gateM) {
       while (egPatternSum(rSr, curve, kNeed) < need) kNeed++;
       while (kNeed > 1 && egPatternSum(rSr, curve, kNeed - 1) >= need) kNeed--;
       seg.end = start + firstOff + (kNeed - 1) * egPeriod(rSr);
-      segs.push({ phase: 3, start: seg.end, eg: 955, curve: curve + kNeed,
-        firstOff: 0, rate: 0, next: 955, end: Infinity });
+      segs.push({ phase: 3, start: seg.end, eg: 1023, curve: curve + kNeed,
+        firstOff: 0, rate: 0, next: 1023, end: Infinity });
     }
   }
-  const plan = { segs, rAr, rRr, gateM, _atk: [955] };
+  const plan = { segs, rAr, rRr, gateM, _atk: [1023] };
   const before = egFromSegs(plan, Math.max(0, gateM - 1));
   plan.egGate = before.eg;
   plan.releaseOff = before.seg.phase !== 0 && before.eg >= 955;
@@ -379,28 +379,28 @@ function egFromSegs(plan, m) {
     if (m >= s.end) continue;
     const K = eventsInSeg(s, m);
     if (s.phase === 0) return { seg: s, eg: attackEgExact(plan, K) };
-    if (s.phase === 3) return { seg: s, eg: 955 };
+    if (s.phase === 3) return { seg: s, eg: 1023 };
     return { seg: s, eg: s.eg + egPatternSum(s.rate, s.curve, K) };
   }
   const s = plan.segs[plan.segs.length - 1];
-  return { seg: s, eg: 955 };
+  return { seg: s, eg: 1023 };
 }
 function egLevelFromPlan(plan, m) {
-  if (m < 0) return 955;
+  if (m < 0) return 1023;
   if (m < plan.gateM)
     return Math.max(0, Math.min(1024, Math.floor(egFromSegs(plan, m).eg)));
-  if (plan.releaseOff) return 955;
+  if (plan.releaseOff) return 1023;
   const K = m < plan.gateM + plan.releaseFirstOff ? 0
     : 1 + Math.floor((m - plan.gateM - plan.releaseFirstOff) / egPeriod(plan.rRr));
   const eg = plan.egGate + egPatternSum(plan.rRr, plan.curveGate, K);
-  if (eg >= 1024) return 955;
+  if (eg >= 1024) return 1023;
   return Math.max(0, Math.min(1024, Math.floor(eg)));
 }
 // Fill out[off .. off+(m1-m0)) with EG levels for samples [m0, m1)
 // relative to key-on, stepping EGCalc events (EG is constant between
 // events), so cost is proportional to events in range, not samples.
 function egFillRange(plan, m0, m1, out, off) {
-  out.fill(955, off, off + (m1 - m0));
+  out.fill(1023, off, off + (m1 - m0));
   const fillSeg = (seg, a, b, eg0, isRelease) => {
     const period = egPeriod(seg.rate);
     let K = eventsInSeg(seg, a);
@@ -409,7 +409,7 @@ function egFillRange(plan, m0, m1, out, off) {
     while (t < b) {
       const nextEvent = seg.start + seg.firstOff + K * period;
       const end = Math.min(b, Math.max(nextEvent, t + 1));
-      const v = isRelease && eg >= 1024 ? 955
+      const v = isRelease && eg >= 1024 ? 1023
         : Math.max(0, Math.min(1024, Math.floor(eg)));
       out.fill(v, off + (t - m0), off + (end - m0));
       t = end;
@@ -467,8 +467,8 @@ const SSG_ENV_TABLE = [
   [[0,1],[2,0],[2,0]], [[1,-1],[2,0],[2,0]],
 ];
 function egOpState() {
-  return { phase: "off", eg: 955, egEff: 955, next: 955,
-    egCount: 0, curve: 0, rate: 0, diff: 128, keyOn: false,
+  return { phase: "off", eg: 1023, egEff: 1023, next: 1023,
+    egCount: 6141 << 7, curve: 0, rate: 0, diff: 128, keyOn: false,
     ar: 0, dr: 0, sr: 0, rr: 0, sl: 0, ks: 0, bn: 0, ksr: 0,
     ssgType: 0, ssgPhase: 0, ssgVector: 1, ssgOffset: 0,
     phaseCycles: 0, phaseSeg: null };
@@ -534,8 +534,8 @@ function egShiftPhase(st, next) {
     }
     next = "off";
   }
-  st.eg = 955;
-  st.next = 955;
+  st.eg = 1023;
+  st.next = 1023;
   egUpdate(st);
   egSetRate(st, 0);
   st.phase = "off";
@@ -584,7 +584,7 @@ function createEgTracker() {
   for (let ch = 0; ch < 6; ch++) {
     channels.push({ ops: [0, 1, 2, 3].map(egOpState), sample: 0,
       events: [], eventIdx: 0,
-      points: [0, 1, 2, 3].map(() => [{ sample: 0, eg: 955 }]),
+      points: [0, 1, 2, 3].map(() => [{ sample: 0, eg: 1023 }]),
       inactiveSince: 0, inactive: [] });
   }
   function addEvent(ch, ev) {
@@ -785,7 +785,27 @@ function dtOffset(instOp, bn, dp) {
   return DT_TABLE[Math.max(0, Math.min(7, instOp.dt)) * 32 + b]
     / Math.max(dp ?? 8192, 1);
 }
-
+// Effective frequency offset of one operator, as the factor
+// (1 + dtOffsetFor(...)) applied to note.freq * mul * slotRatio.
+// The phase increment is an integer count of 1/2^20 cycle per
+// sample: floor((F + det) * mul2 / 2), where F is the slot
+// frequency value ((fnum + slotDetune) << block) >> 1, det is the
+// DT table value in the same units, and mul2 is mul*2 with MUL=0
+// giving 1. The truncation is therefore visible at MUL=0 when
+// F + det is odd. dtOffset() above is the untruncated form.
+function dtOffsetFor(instOp, note, slotDetune = 0) {
+  const fnum = note.fnum ?? 618;
+  const block = Math.max(0, Math.min(7, note.block ?? 0));
+  const detune = note.detune ?? 0;
+  const mul = instOp.mul === 0 ? 0.5 : instOp.mul;
+  const mul2 = instOp.mul === 0 ? 1 : instOp.mul * 2;
+  const b = Math.max(0, Math.min(31, note.bn ?? 16));
+  const det = DT_TABLE[Math.max(0, Math.min(7, instOp.dt)) * 32 + b] / 2;
+  const slotF = Math.floor((fnum + slotDetune) * Math.pow(2, block - 1));
+  const inc = Math.floor((slotF + det) * mul2 / 2);
+  const base = mul * (fnum + detune + slotDetune) * Math.pow(2, block - 1);
+  return base > 0 ? inc / base - 1 : dtOffset(instOp, note.bn, note.dp);
+}
 const NOISE_NPERIODBASE = 73727;
 let noiseBitsCache = null;
 function noiseBitsTable() {
@@ -2312,7 +2332,7 @@ function phaseIntegralFor(note, inst, op) {
   const slotRatio = (fnumBase + (note.slotDetune?.[op] ?? 0))
     / Math.max(fnumBase, 1);
   const f = note.freq * mul * slotRatio
-    * (1 + dtOffset(instOp, note.bn, note.dp));
+    * (1 + dtOffsetFor(instOp, note, note.slotDetune?.[op] ?? 0));
   return (a, b) => {
     if (b <= a) return 0;
     const ta = a / INTERNAL_RATE, tb = b / INTERNAL_RATE;
@@ -3568,7 +3588,7 @@ function createSynthHost(song, options = {}) {
     const eg = new Float32Array(chunk + 2);
     egTracker.fill(n.channel, 0, songSample - 2, songSample + chunk, eg, 0);
     return { entry, note: n, inst, op, mul, slotRatio,
-      f: n.freq * mul * slotRatio * (1 + dtOffset(op, n.bn, n.dp)),
+      f: n.freq * mul * slotRatio * (1 + dtOffsetFor(op, n, n.slotDetune?.[0] ?? 0)),
       traj: noteTrajectory(n, trajTimes,
         { datApply1: pitchDatApply(n, 0)[0],
           datApply2: pitchDatApply(n, 0)[1] }), eg,
@@ -3833,7 +3853,7 @@ function createSynthHost(song, options = {}) {
         const opFreq = n.opFreq ?? [1, 1, 1, 1];
         const opVol = n.opVol ?? [-1, -1, -1, -1];
         const dtOff = [0, 1, 2, 3].map(op =>
-          dtOffset(inst.ops[op], opSource[op].bn, opSource[op].dp));
+          dtOffsetFor(inst.ops[op], opSource[op], slotDet[op]));
         const fnumBase = (n.fnum ?? 618) + (n.detune ?? 0);
         const phaseBase = [0, 1, 2, 3].map(op => {
           const mul = inst.ops[op].mul === 0 ? 0.5 : inst.ops[op].mul;
@@ -3859,7 +3879,7 @@ function createSynthHost(song, options = {}) {
             - mul * slotRatio * (phaseOffset0 + opFreq[op] * pm0);
           return (cycles - Math.floor(cycles)) * 1024;
         });
-        let egStart = [955, 955, 955, 955], op1Max = 0;
+        let egStart = [1023, 1023, 1023, 1023], op1Max = 0;
         let op1StartState = [0, 0], op1ResetOffset = -1;
         if (n.type === 0) {
           const ch = n.channel >= 0 ? n.channel : n.part;
