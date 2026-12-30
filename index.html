@@ -3812,7 +3812,7 @@ function createSynthHost(song, options = {}) {
       }
       notes = unifyFmVoices(notes, chunkEnd, partEnabled)
         .filter(n => n.start < chunkEnd
-          && (n.end < 0 || n.end > chunkStart)
+          && (n.end < 0 || n.end + 1.0 > chunkStart)
           && (n.cut < 0 || n.cut > chunkStart));
       const dropped = Math.max(0, notes.length - maxNotes);
       if (notes.length > maxNotes) notes = notes.slice(0, maxNotes);
