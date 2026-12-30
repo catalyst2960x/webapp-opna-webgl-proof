@@ -2743,24 +2743,37 @@ function createFmpSequencer(song) {
     if (st.envAttack) {
       if (!st.envDecay) {
         const nv = st.actualVol + st.ssgEnv.attackRate;
-        if (nv < 256 && st.ssgVolScale > nv) st.actualVol = nv;
-        else { st.actualVol = st.ssgVolScale; st.envDecay = true; }
-      } else if (!st.envSustain) {
-        const nv = st.actualVol - st.ssgEnv.decayRate;
-        if (nv >= 0 && st.ssgEnv.sustainLv < nv) st.actualVol = nv;
-        else { st.actualVol = st.ssgEnv.sustainLv; st.envSustain = true; }
-      } else if (!st.envRelease) {
-        const nv = st.actualVol - st.ssgEnv.sustainRate;
-        if (nv >= 0) st.actualVol = nv;
-        else {
-          st.actualVol = 0; st.envRelease = true; st.envAttack = false;
+        if (nv < 256 && st.ssgVolScale > nv) {
+          st.actualVol = nv;
+          return;
         }
+        st.actualVol = st.ssgVolScale;
+        st.envDecay = true;
+      }
+      if (!st.envSustain) {
+        const nv = st.actualVol - st.ssgEnv.decayRate;
+        if (nv >= 0 && st.ssgEnv.sustainLv < nv) {
+          st.actualVol = nv;
+          return;
+        }
+        st.actualVol = st.ssgEnv.sustainLv;
+        st.envSustain = true;
+      }
+      if (st.envRelease) return;
+      const nv = st.actualVol - st.ssgEnv.sustainRate;
+      if (nv >= 0) st.actualVol = nv;
+      else {
+        st.actualVol = 0;
+        st.envRelease = true;
+        st.envAttack = false;
       }
     } else if (st.envPortamento && !st.envRelease) {
       const nv = st.actualVol - st.ssgEnv.releaseRate;
       if (nv >= 0) st.actualVol = nv;
       else {
-        st.actualVol = 0; st.envRelease = true; st.envPortamento = false;
+        st.actualVol = 0;
+        st.envRelease = true;
+        st.envPortamento = false;
       }
     }
   }
